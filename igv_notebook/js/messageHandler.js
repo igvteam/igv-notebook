@@ -35,7 +35,7 @@
     function convertUrlsAndPaths(session) {
         if (session.reference) {
             for (let pre of ["fasta", "index", "cytoband", "cytobandBb", "compressedIndex", "alias", "aliasBb",
-            "twoBit", "twoBitBpt", "chromAliasBb", "chromSizes", "trix"]) {
+            "twoBit", "twoBitBpt", "twoBitAmbiguity", "chromAliasBb", "chromSizes", "trix", "maneBb", "maneTrix", "rsdb"]) {
                 convert(session.reference, pre)
             }
             if (session.reference.tracks) {
@@ -278,7 +278,7 @@
             return url
         } else if (isColab) {
             // Interpret relative url as a path.
-            igv.createNotebookLocalFile({path: url})
+            return igv.createNotebookLocalFile({path: url})
         } else if (isNotebook) {
             // Jupyter Notebook
             //
