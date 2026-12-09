@@ -1,7 +1,9 @@
 import json
 import random
 import os.path
+import re
 import requests
+from urllib.parse import urljoin
 
 from IPython.display import HTML, Javascript, display
 from .file_reader import register_filecomm
@@ -78,6 +80,9 @@ class Browser(object):
         :param path: A local file path to an igv session file
         :param json: A dictionary representing an igv session object
         :return:
+
+        If the session has the "urlsRelativeToSession" flag, which IGV desktop sets, relative urls and paths in it are
+        relative to the session file.  Otherwise they are relative to the notebook.
         """
 
        # Check for minimal requirements
@@ -91,9 +96,11 @@ class Browser(object):
         if path is not None:
             with open(path) as user_file:
                 session = json.load(user_file)
+            _resolve_session(session, path=path)
 
         elif url is not None:
             session = requests.get(url).json()
+            _resolve_session(session, url=url)
 
         if session is not None:
             self._send({
@@ -203,6 +210,73 @@ class Browser(object):
 
     def _gen_id(self):
         return 'jb_' + str(random.randint(1, 10000000))
+
+
+_scheme_regex = re.compile(r'^[a-zA-Z][a-zA-Z0-9+.-]*:')
+
+
+def _resolve_session(session, path=None, url=None):
+    """
+    Resolve the relative urls and paths of a session that are relative to the session file.  This is done only for
+    sessions with the "urlsRelativeToSession" flag.  Sessions without the flag are not changed.
+
+    For a session loaded from a url, relative urls are resolved against the session url.  For a session loaded from a
+    local file, relative urls and paths are rewritten to be relative to the working directory, normally the directory
+    of the notebook, which is what they are otherwise taken to be relative to.
+
+    :param session: A dictionary representing an igv session object, modified in place
+    :param path: Local file path the session was loaded from
+    :param url: URL the session was loaded from
+    """
+
+    if not isinstance(session, dict) or not session.get("urlsRelativeToSession"):
+        return
+
+    if path is not None:
+        session_dir = os.path.dirname(os.path.abspath(path))
+
+        def is_location(key):
+            return key in ("url", "path") or key.endswith("URL") or key.endswith("Path")
+
+        def resolve(value):
+            resolved = os.path.join(session_dir, value)
+            try:
+                resolved = os.path.relpath(resolved)
+            except ValueError:
+                # No relative path, for example the file is on a different Windows drive
+                resolved = os.path.normpath(resolved)
+            return resolved.replace(os.sep, "/")
+    else:
+        def is_location(key):
+            return key == "url" or key.endswith("URL")
+
+        def resolve(value):
+            return urljoin(url, value)
+
+    def resolve_properties(obj):
+        for key, value in obj.items():
+            if (is_location(key) and isinstance(value, str) and value and not _scheme_regex.match(value)
+                    and not value.startswith("/")):
+                obj[key] = resolve(value)
+
+    def resolve_tracks(tracks):
+        if isinstance(tracks, dict):
+            tracks = [tracks]
+        if isinstance(tracks, list):
+            for track in tracks:
+                if isinstance(track, dict):
+                    resolve_properties(track)
+                    resolve_tracks(track.get("tracks"))   # merged tracks
+
+    reference = session.get("reference")
+    if isinstance(reference, dict):
+        resolve_properties(reference)
+        resolve_tracks(reference.get("tracks"))
+    for key in ("tracks", "sampleinfo", "roi"):
+        resolve_tracks(session.get(key))
+
+    # The flag no longer describes the session
+    del session["urlsRelativeToSession"]
 
 
 def download_igv(version):
